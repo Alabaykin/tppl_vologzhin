@@ -12,6 +12,7 @@ from .nodes import (
     Program,
     UnaryOp,
     Var,
+    Print
 )
 from .parser import Parser
 from .scope import Scope
@@ -26,12 +27,17 @@ def _safe_div(left: int | float, right: int | float, op: Token) -> float:
         raise PascalRuntimeError("division by zero", op.line, op.col)
     return left / right
 
+def _safe_mod(left: int | float, right: int | float, op: Token) -> int:
+    if right == 0:
+        raise PascalRuntimeError("Division by zero", op.line, op.col)
+    return left % right
 
 BINARY_OPS: dict[str, BinaryOpFn] = {
     "+": lambda a, b, _: operator.add(a, b),
     "-": lambda a, b, _: operator.sub(a, b),
     "*": lambda a, b, _: operator.mul(a, b),
     "/": _safe_div,
+    "mod": _safe_mod
 }
 
 UNARY_OPS: dict[str, UnaryOpFn] = {
@@ -104,6 +110,10 @@ class Interpreter(NodeVisitor):
     def visit_unaryop(self, node: UnaryOp) -> int | float:
         value = self.visit(node.operand)
         return UNARY_OPS[node.op.value](value)
+    
+    def visit_print(self, node: Print) -> None:
+        value = self.visit(node.expr)
+        print(value)
 
     def eval(self, code: str) -> dict[str, int | float]:
         self._current_scope = None

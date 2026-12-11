@@ -4,9 +4,11 @@ from enum import Enum, auto
 class TokenType(Enum):
     BEGIN = auto()
     END = auto()
+    PRINT = auto()
     ID = auto()
     NUMBER = auto()
     OPERATOR = auto()
+    MOD = auto()
     ASSIGN = auto()
     SEMI = auto()
     LPAREN = auto()

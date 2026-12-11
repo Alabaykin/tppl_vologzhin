@@ -5,6 +5,8 @@ OPERATORS = "+-*/"
 KEYWORDS = {
     "begin": TokenType.BEGIN,
     "end": TokenType.END,
+    "mod": TokenType.MOD,
+    "print": TokenType.PRINT
 }
 SINGLE_CHAR_TOKENS = {
     ";": TokenType.SEMI,

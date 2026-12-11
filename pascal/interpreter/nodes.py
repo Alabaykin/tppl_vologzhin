@@ -54,3 +54,8 @@ class UnaryOp(Node):
     def __init__(self, op: Token, operand: Node) -> None:
         self.op = op
         self.operand = operand
+
+class Print(Node):
+    def __init__(self, token:Token, expr: Node) -> None:
+        self.token = token
+        self.expr = expr

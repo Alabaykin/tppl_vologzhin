@@ -10,6 +10,7 @@ from .nodes import (
     Program,
     UnaryOp,
     Var,
+    Print
 )
 from .token import Token, TokenType
 
@@ -49,7 +50,7 @@ class Parser:
     def complex_statement(self) -> ComplexStatement:
         self.check_token(TokenType.BEGIN, "'BEGIN'")
         statements = self.statement_list()
-        if self._current_token.type_ in (TokenType.BEGIN, TokenType.ID):
+        if self._current_token.type_ in (TokenType.BEGIN, TokenType.ID, TokenType.PRINT):
             raise PascalSyntaxError(
                 "expected ';'",
                 self._current_token.line,
@@ -74,7 +75,15 @@ class Parser:
         if self._current_token.type_ == TokenType.ID:
             return self.assignment()
 
+        if self._current_token.type_ == TokenType.PRINT:
+            return self.print_statement()
         return self.empty()
+
+    def print_statement(self) -> Print:
+        token = self._current_token
+        self.check_token(TokenType.PRINT, "'print'")
+        expr = self.expr()
+        return Print(token, expr)
 
     def assignment(self) -> Assign:
         var = self.variable()
@@ -121,10 +130,10 @@ class Parser:
 
         while (
             self._current_token.type_ == TokenType.OPERATOR
-            and self._current_token.value in ("*", "/")
+            and self._current_token.value in ("*", "/") or self._current_token.type_ == TokenType.MOD
         ):
             token = self._current_token
-            self.check_token(TokenType.OPERATOR)
+            self.check_token(token.type_)
             result = BinOp(result, token, self.factor())
 
         return result
