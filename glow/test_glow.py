@@ -149,12 +149,12 @@ class DeviceTests(unittest.TestCase):
         program = compile_program("leds 9; set 8 color #FF0000; on 8;")
         with patch("main.send_frame") as send:
             play(program, "test-port")
-        send.assert_called_with("test-port", b"F" + b"000000" * 8 + b"FF0000\n")
+        send.assert_called_with("test-port", b"F" + b"000000" * 8 + b"FF0000\n", first_frame=False)
 
     def test_playback_frames_and_delays(self):
         program = compile_program("leds 2; set all color #FF0000; on all; wait 5ms; off 0; wait 1s;")
         events = []
-        with patch("main.send_frame", side_effect=lambda port, frame: events.append(frame)):
+        with patch("main.send_frame", side_effect=lambda port, frame, **kwargs: events.append(frame)):
             self.assertEqual(play(program, object(), events.append), 1005)
         self.assertEqual(events, [
             b"F" + b"000000" * 8 + b"\n",
@@ -186,6 +186,46 @@ class DeviceTests(unittest.TestCase):
                             device.send_frame(port, b"F000000\n")
                     else:
                         device.send_frame(port, b"F000000\n")
+
+    def test_startup_before_first_write(self):
+        port = Mock()
+        port.read.side_effect = [b"\xff" * 100 + b"\nREA", b"DY\r\n"]
+        with patch("device.select.select", return_value=([port], [], [])):
+            device.wait_for_startup(port)
+            port.write.assert_not_called()
+            port.write.side_effect = len
+            port.read.side_effect = BytesIO(b" OK \r\n").read
+            device.send_frame(port, b"F000000\n", first_frame=True)
+            port.write.assert_called_once()
+
+    def test_startup_without_ready_has_one_deadline(self):
+        port = Mock()
+        port.read.return_value = b"booting\n"
+        with patch("device.select.select", return_value=([port], [], [])), patch(
+            "device.time.monotonic", side_effect=[0, 1, 2]
+        ):
+            device.wait_for_startup(port)
+        port.read.assert_called_once()
+
+    def test_playback_skips_startup_lines_only_for_first_frame(self):
+        program = compile_program("leds 1; on 0;")
+        startup = b"\xff\xfe\r\n" + b"boot message " * 8 + b"\nREADY\r\n"
+        for responses, error in [
+            (b"OK\r\nOK\n", None),
+            (b"OK\nBAD\n", "Неожиданный ответ"),
+            (b"ERR\n", "отклонило кадр"),
+        ]:
+            with self.subTest(responses=responses):
+                port = Mock()
+                port.write.side_effect = len
+                port.read.side_effect = BytesIO(startup + responses).read
+                with patch("device.select.select", return_value=([port], [], [])):
+                    if error:
+                        with self.assertRaisesRegex(OSError, error):
+                            play(program, port)
+                    else:
+                        self.assertEqual(play(program, port), 0)
+                        self.assertEqual(port.write.call_count, 2)
 
     def test_supplied_simulator_protocol(self):
         frame = make_frame([Led(True, "#FF0000", 100)])

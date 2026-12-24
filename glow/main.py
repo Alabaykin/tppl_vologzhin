@@ -89,8 +89,12 @@ def make_frame(leds):
 
 
 def play(program, port, delay=time.sleep):
+    first_frame = True
+
     def report(elapsed, leds, indices):
-        send_frame(port, make_frame(leds))
+        nonlocal first_frame
+        send_frame(port, make_frame(leds), first_frame=first_frame)
+        first_frame = False
 
     return run(program, report, delay)
 
