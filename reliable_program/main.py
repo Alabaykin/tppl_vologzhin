@@ -5,6 +5,7 @@ import socket
 import struct
 import time
 from queue import Queue
+from statistics import mean, pstdev
 from threading import Thread
 
 
@@ -12,6 +13,43 @@ HOSTS = ("95.163.237.76", "84.237.21.36")
 CONNECTIONS = 4
 TIMEOUT = 2.0
 RETRY_DELAY = 0.1
+
+
+def valid_packet(packet, size):
+    return len(packet) == size and sum(packet[:-1]) % 256 == packet[-1]
+
+
+def outlier_indices(values):
+    finite = [value for value in values if math.isfinite(value)]
+    if not finite:
+        return set(range(len(values)))
+
+    center = mean(finite)
+    limit = 2 * pstdev(finite)
+    return {
+        index for index, value in enumerate(values)
+        if not math.isfinite(value) or abs(value - center) > limit
+    }
+
+
+def excluded_rows(rows, fields):
+    excluded = set()
+    for field in fields:
+        values = [float(row[field]) for row in rows]
+        excluded.update(outlier_indices(values))
+    return excluded
+
+
+def filter_measurements(source, output):
+    reader = csv.DictReader(source)
+    writer = csv.DictWriter(output, fieldnames=reader.fieldnames)
+    writer.writeheader()
+    rows = list(reader)
+    excluded = excluded_rows(rows, reader.fieldnames[1:])
+    for index, row in enumerate(rows):
+        if index not in excluded:
+            writer.writerow(row)
+    return len(rows) - len(excluded)
 
 
 class Sensor:
@@ -26,7 +64,7 @@ class Sensor:
 
     def record(self, packet):
         self.received += 1
-        if len(packet) != self.layout.size + 1 or sum(packet[:-1]) % 256 != packet[-1]:
+        if not valid_packet(packet, self.layout.size + 1):
             return
 
         self.valid += 1
@@ -52,7 +90,8 @@ def receive(sock, size, deadline):
     try:
         while len(packet) < size:
             sock.settimeout(time_left(end))
-            chunk = sock.recv(size - len(packet))
+            # На каждый запрос приходит один ответ. Лишний байт выдаёт сбой границы пакета.
+            chunk = sock.recv(size + 1 - len(packet))
             if not chunk:
                 break
             packet.extend(chunk)
@@ -69,7 +108,6 @@ class Requester:
 
     def request(self, host):
         size = self.sensor.layout.size + 1
-        responded = False
         address = (host, self.sensor.port)
         end = min(self.deadline, time.monotonic() + TIMEOUT)
         try:
@@ -83,14 +121,15 @@ class Requester:
                     sock.settimeout(time_left(self.deadline))
                     sock.sendall(b"get")
                     packet = receive(sock, size, self.deadline)
-                    if packet:
-                        self.queue.put((self.sensor, packet))
-                    if len(packet) != size:
-                        break
-                    responded = True
+                    if not packet:
+                        return False
+                    self.queue.put((self.sensor, packet))
+                    if not valid_packet(packet, size):
+                        # После сбоя заново открываем соединение с ответившим узлом.
+                        return True
         except OSError:
-            return responded
-        return responded
+            return False
+        return True
 
     def __call__(self):
         host = 0
@@ -109,8 +148,8 @@ def collect(duration):
     queue = Queue()
     threads = []
     with (
-        open("temp_pressure.csv", "w", newline="", encoding="utf-8", buffering=1) as temp,
-        open("accel.csv", "w", newline="", encoding="utf-8", buffering=1) as accel,
+        open("temp_pressure_raw.csv", "w+", newline="", encoding="utf-8", buffering=1) as temp,
+        open("accel_raw.csv", "w+", newline="", encoding="utf-8", buffering=1) as accel,
     ):
         sensors = [
             Sensor(5123, ">Qfh", temp, ("timestamp_us", "temperature", "pressure")),
@@ -135,8 +174,14 @@ def collect(duration):
         for thread in threads:
             thread.join()
 
-    for number, sensor in enumerate(sensors, 1):
-        print(f"server{number}: received={sensor.received}, valid={sensor.valid}, saved={len(sensor.seen)}")
+        for number, (sensor, source, filename) in enumerate([
+            (sensors[0], temp, "temp_pressure.csv"),
+            (sensors[1], accel, "accel.csv"),
+        ], 1):
+            source.seek(0)
+            with open(filename, "w", newline="", encoding="utf-8") as output:
+                saved = filter_measurements(source, output)
+            print(f"server{number}: received={sensor.received}, valid={sensor.valid}, saved={saved}")
 
 
 if __name__ == "__main__":
