@@ -4,6 +4,7 @@ import math
 import socket
 import struct
 import time
+from io import StringIO
 from queue import Queue
 from statistics import mean, pstdev
 from threading import Thread
@@ -147,10 +148,7 @@ class Requester:
 def collect(duration):
     queue = Queue()
     threads = []
-    with (
-        open("temp_pressure_raw.csv", "w+", newline="", encoding="utf-8", buffering=1) as temp,
-        open("accel_raw.csv", "w+", newline="", encoding="utf-8", buffering=1) as accel,
-    ):
+    with StringIO(newline="") as temp, StringIO(newline="") as accel:
         sensors = [
             Sensor(5123, ">Qfh", temp, ("timestamp_us", "temperature", "pressure")),
             Sensor(5124, ">Qiii", accel, ("timestamp_us", "x", "y", "z")),
